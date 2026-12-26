@@ -1,0 +1,100 @@
+name: Build OpenWrt 25.12.5 for Xiaomi AX6000 (fixed)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf automake autopoint binutils bison build-essential bzip2 \
+            ccache cmake cpio curl device-tree-compiler ecj fastjar file flex \
+            g++ gawk gettext git gperf haveged intltool libelf-dev \
+            libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev \
+            libncurses-dev libpython3-dev libssl-dev libtool make \
+            mkisofs ninja-build p7zip-full patch perl pigz pkg-config \
+            python3 python3-docutils python3-pyelftools python3-setuptools \
+            re2c rsync scons squashfs-tools subversion swig tar texinfo \
+            time uglifyjs unzip upx-ucl vim wget xmlto xxd xz-utils \
+            zlib1g-dev zstd
+
+      - name: Clone OpenWrt 25.12.5
+        run: |
+          git clone --depth 1 --branch v25.12.5 \
+            https://github.com/openwrt/openwrt.git openwrt
+          git -C openwrt log -1 --oneline
+
+      - name: Apply AX6000 DTS fix
+        working-directory: openwrt
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq5018-ax6000.dts')
+          s = p.read_text()
+          old = 'bootargs-append = " ubi.mtd=rootfs root=/dev/ubiblock0_0 coherent_pool=2M";'
+          new = ('bootargs-find-1 = "ubi.mtd=rootfs_1";\n'
+                 '\t\tbootargs-replace-1 = "ubi.mtd=rootfs";\n'
+                 '\t\tbootargs-append = " root=/dev/ubiblock0_0 coherent_pool=2M";')
+          if 'bootargs-find-1' not in s:
+              assert old in s
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+          PY
+          grep -n -A6 'chosen {' target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq5018-ax6000.dts
+          grep -q 'bootargs-find-1' target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq5018-ax6000.dts
+
+      - name: Configure AX6000
+        working-directory: openwrt
+        run: |
+          cat > .config <<'EOF'
+          CONFIG_TARGET_qualcommax=y
+          CONFIG_TARGET_qualcommax_ipq50xx=y
+          CONFIG_TARGET_MULTI_PROFILE=y
+          CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_xiaomi_ax6000=y
+          CONFIG_TARGET_DEVICE_PACKAGES_qualcommax_ipq50xx_DEVICE_xiaomi_ax6000=""
+          CONFIG_PACKAGE_luci=y
+          EOF
+          make defconfig
+          grep -E '^CONFIG_TARGET_(qualcommax|DEVICE_qualcommax_ipq50xx_DEVICE_xiaomi_ax6000)' .config
+          grep -qx 'CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_xiaomi_ax6000=y' .config
+
+      - name: Build firmware
+        working-directory: openwrt
+        run: make -j"$(nproc)" V=s
+
+      - name: Show and checksum artifacts
+        working-directory: openwrt
+        run: |
+          ls -lh bin/targets/qualcommax/ipq50xx/
+          sha256sum bin/targets/qualcommax/ipq50xx/*xiaomi_ax6000*squashfs-sysupgrade.bin \
+            > /tmp/SHA256SUMS
+          cat /tmp/SHA256SUMS
+
+      - name: Upload sysupgrade image
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwrt-25.12.5-ax6000-fixed
+          path: |
+            openwrt/bin/targets/qualcommax/ipq50xx/*xiaomi_ax6000*squashfs-sysupgrade.bin
+            /tmp/SHA256SUMS
+          if-no-files-found: error
