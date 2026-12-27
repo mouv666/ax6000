@@ -6,6 +6,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ax6000-build
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -43,6 +47,12 @@ jobs:
           git clone --depth 1 --branch v25.12.7 \
             https://github.com/openwrt/openwrt.git openwrt
           git -C openwrt log -1 --oneline
+
+      - name: Fetch OpenWrt feeds
+        working-directory: openwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
 
       - name: Apply AX6000 DTS dual fix
         working-directory: openwrt
@@ -85,15 +95,46 @@ jobs:
           CONFIG_TARGET_ROOTFS_SQUASHFS=y
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
           CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_kmod-sched-core=y
+          CONFIG_PACKAGE_kmod-sched-cake=y
+          CONFIG_PACKAGE_kmod-ifb=y
+          CONFIG_PACKAGE_tc-tiny=y
+          CONFIG_PACKAGE_sqm-scripts=y
+          CONFIG_PACKAGE_luci-app-sqm=y
           EOF
           make defconfig
           grep -E '^CONFIG_TARGET_(qualcommax|DEVICE_qualcommax_ipq50xx_DEVICE_xiaomi_ax6000|ROOTFS_)' .config
           grep -qx 'CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_xiaomi_ax6000=y' .config
           grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci=y' .config
+          for p in kmod-sched-core kmod-sched-cake kmod-ifb tc-tiny sqm-scripts luci-app-sqm; do
+            grep -qx "CONFIG_PACKAGE_$p=y" .config || { echo "config missing: $p"; exit 1; }
+          done
 
       - name: Build firmware
         working-directory: openwrt
         run: make -j"$(nproc)" V=s
+
+      - name: Verify LuCI and DTB properties in sysupgrade image
+        working-directory: openwrt
+        run: |
+          image=$(ls bin/targets/qualcommax/ipq50xx/*xiaomi_ax6000*squashfs-sysupgrade.bin)
+          rm -rf /tmp/ax6000-verify
+          mkdir -p /tmp/ax6000-verify
+          tar -xf "$image" -C /tmp/ax6000-verify
+          rootfs=$(find /tmp/ax6000-verify -type f -name root | head -n 1)
+          kernel=$(find /tmp/ax6000-verify -type f -name kernel | head -n 1)
+          test -n "$rootfs"
+          test -n "$kernel"
+          unsquashfs -ll "$rootfs" | grep -q 'usr/sbin/uhttpd'
+          unsquashfs -ll "$rootfs" | grep -q 'www/luci-static'
+          unsquashfs -ll "$rootfs" | grep -q 'usr/lib/sqm/'
+          unsquashfs -ll "$rootfs" | grep -q 'sch_cake.ko'
+          unsquashfs -ll "$rootfs" | grep -q 'ifb.ko'
+          for prop in bootargs-find-1 bootargs-replace-1 nand-ecc-strength nand-ecc-step-size; do
+            grep -a -q "$prop" "$kernel" || { echo "missing DTB property: $prop"; exit 1; }
+          done
+          echo "artifact verification passed: LuCI present, DTB properties present"
 
       - name: Show and checksum artifacts
         working-directory: openwrt
