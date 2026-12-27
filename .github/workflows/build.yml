@@ -140,21 +140,35 @@ jobs:
           tar -xf "$image" -C /tmp/ax6000-verify
           rootfs=$(find /tmp/ax6000-verify -type f -name root | head -n 1)
           kernel=$(find /tmp/ax6000-verify -type f -name kernel | head -n 1)
-          test -n "$rootfs"
-          test -n "$kernel"
-          unsquashfs -ll "$rootfs" | grep -q 'usr/sbin/uhttpd'
-          unsquashfs -ll "$rootfs" | grep -q 'www/luci-static'
-          unsquashfs -ll "$rootfs" | grep -q 'usr/lib/sqm/'
-          unsquashfs -ll "$rootfs" | grep -q 'sch_cake.ko'
-          unsquashfs -ll "$rootfs" | grep -q 'ifb.ko'
-          unsquashfs -ll "$rootfs" | grep -q 'etc/init.d/pbr'
-          unsquashfs -ll "$rootfs" | grep -q 'usr/sbin/usteer'
-          unsquashfs -ll "$rootfs" | grep -q 'usr/sbin/nlbwmon'
-          unsquashfs -ll "$rootfs" | grep -q 'usr/lib/ddns/'
-          for prop in bootargs-find-1 bootargs-replace-1 nand-ecc-strength nand-ecc-step-size; do
-            grep -a -q "$prop" "$kernel" || { echo "missing DTB property: $prop"; exit 1; }
+          test -n "$rootfs" || { echo "no rootfs in image"; exit 1; }
+          test -n "$kernel" || { echo "no kernel in image"; exit 1; }
+          unsquashfs -ll "$rootfs" > /tmp/rootfs-list.txt
+          wc -l < /tmp/rootfs-list.txt
+          fail=0
+          for path in usr/sbin/uhttpd www/luci-static usr/lib/sqm/ sch_cake.ko ifb.ko etc/init.d/pbr sbin/usteerd usr/sbin/nlbwmon usr/lib/ddns/; do
+            if grep -q "$path" /tmp/rootfs-list.txt; then
+              echo "OK   $path"
+            else
+              echo "MISS $path"
+              fail=1
+            fi
           done
-          echo "artifact verification passed: LuCI present, DTB properties present"
+          for prop in bootargs-find-1 bootargs-replace-1 nand-ecc-strength nand-ecc-step-size; do
+            if grep -a -q "$prop" "$kernel"; then
+              echo "OK   dtb:$prop"
+            else
+              echo "MISS dtb:$prop"
+              fail=1
+            fi
+          done
+          if [ "$fail" = "1" ]; then
+            echo "--- scheduling/kernel module entries in rootfs ---"
+            grep -E "sch_|ifb|/lib/modules/" /tmp/rootfs-list.txt | head -40
+            echo "--- built kmod apks ---"
+            ls bin/targets/qualcommax/ipq50xx/packages/ | grep -E "kmod-sched|kmod-ifb|kmod-nf" | head -20
+            exit 1
+          fi
+          echo "artifact verification passed: LuCI, SQM, PBR, usteer, nlbwmon, DDNS, DTB"
 
       - name: Show and checksum artifacts
         working-directory: openwrt
@@ -169,6 +183,7 @@ jobs:
           cat /tmp/SHA256SUMS
 
       - name: Upload dual-fix images
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: openwrt-25.12.7-ax6000-dual-fix
