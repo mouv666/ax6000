@@ -1,4 +1,4 @@
-name: Build OpenWrt 25.12.5 for Xiaomi AX6000 (fixed)
+name: Build OpenWrt 25.12.7 for Xiaomi AX6000 (dual fix)
 
 on:
   workflow_dispatch:
@@ -38,13 +38,13 @@ jobs:
             time uglifyjs unzip upx-ucl vim wget xmlto xxd xz-utils \
             zlib1g-dev zstd
 
-      - name: Clone OpenWrt 25.12.5
+      - name: Clone OpenWrt 25.12.7
         run: |
-          git clone --depth 1 --branch v25.12.5 \
+          git clone --depth 1 --branch v25.12.7 \
             https://github.com/openwrt/openwrt.git openwrt
           git -C openwrt log -1 --oneline
 
-      - name: Apply AX6000 DTS fix
+      - name: Apply AX6000 DTS dual fix
         working-directory: openwrt
         run: |
           python3 - <<'PY'
@@ -58,10 +58,20 @@ jobs:
           if 'bootargs-find-1' not in s:
               assert old in s
               s = s.replace(old, new, 1)
+          ecc_anchor = 'nand-bus-width = <8>;'
+          ecc_add = ('nand-bus-width = <8>;\n'
+                     '\t\tnand-ecc-strength = <8>;\n'
+                     '\t\tnand-ecc-step-size = <512>;')
+          if 'nand-ecc-strength' not in s:
+              assert ecc_anchor in s
+              s = s.replace(ecc_anchor, ecc_add, 1)
           p.write_text(s)
           PY
           grep -n -A6 'chosen {' target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq5018-ax6000.dts
+          grep -n -A4 'nand-bus-width' target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq5018-ax6000.dts
           grep -q 'bootargs-find-1' target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq5018-ax6000.dts
+          grep -q 'nand-ecc-strength = <8>' target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq5018-ax6000.dts
+          grep -q 'nand-ecc-step-size = <512>' target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq5018-ax6000.dts
 
       - name: Configure AX6000
         working-directory: openwrt
@@ -72,11 +82,14 @@ jobs:
           CONFIG_TARGET_MULTI_PROFILE=y
           CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_xiaomi_ax6000=y
           CONFIG_TARGET_DEVICE_PACKAGES_qualcommax_ipq50xx_DEVICE_xiaomi_ax6000=""
+          CONFIG_TARGET_ROOTFS_SQUASHFS=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
           CONFIG_PACKAGE_luci=y
           EOF
           make defconfig
-          grep -E '^CONFIG_TARGET_(qualcommax|DEVICE_qualcommax_ipq50xx_DEVICE_xiaomi_ax6000)' .config
+          grep -E '^CONFIG_TARGET_(qualcommax|DEVICE_qualcommax_ipq50xx_DEVICE_xiaomi_ax6000|ROOTFS_)' .config
           grep -qx 'CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_xiaomi_ax6000=y' .config
+          grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config
 
       - name: Build firmware
         working-directory: openwrt
@@ -86,15 +99,20 @@ jobs:
         working-directory: openwrt
         run: |
           ls -lh bin/targets/qualcommax/ipq50xx/
-          sha256sum bin/targets/qualcommax/ipq50xx/*xiaomi_ax6000*squashfs-sysupgrade.bin \
+          test -s bin/targets/qualcommax/ipq50xx/*xiaomi_ax6000*initramfs-factory.ubi
+          test -s bin/targets/qualcommax/ipq50xx/*xiaomi_ax6000*squashfs-sysupgrade.bin
+          sha256sum \
+            bin/targets/qualcommax/ipq50xx/*xiaomi_ax6000*initramfs-factory.ubi \
+            bin/targets/qualcommax/ipq50xx/*xiaomi_ax6000*squashfs-sysupgrade.bin \
             > /tmp/SHA256SUMS
           cat /tmp/SHA256SUMS
 
-      - name: Upload sysupgrade image
+      - name: Upload dual-fix images
         uses: actions/upload-artifact@v4
         with:
-          name: openwrt-25.12.5-ax6000-fixed
+          name: openwrt-25.12.7-ax6000-dual-fix
           path: |
+            openwrt/bin/targets/qualcommax/ipq50xx/*xiaomi_ax6000*initramfs-factory.ubi
             openwrt/bin/targets/qualcommax/ipq50xx/*xiaomi_ax6000*squashfs-sysupgrade.bin
             /tmp/SHA256SUMS
           if-no-files-found: error
