@@ -95,19 +95,37 @@ jobs:
           CONFIG_TARGET_ROOTFS_SQUASHFS=y
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
           CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_luci-app-sqm=y
+          CONFIG_PACKAGE_luci-i18n-sqm-zh-cn=y
           CONFIG_PACKAGE_kmod-sched-core=y
           CONFIG_PACKAGE_kmod-sched-cake=y
           CONFIG_PACKAGE_kmod-ifb=y
           CONFIG_PACKAGE_tc-tiny=y
           CONFIG_PACKAGE_sqm-scripts=y
-          CONFIG_PACKAGE_luci-app-sqm=y
+          CONFIG_PACKAGE_pbr=y
+          CONFIG_PACKAGE_luci-app-pbr=y
+          CONFIG_PACKAGE_luci-i18n-pbr-zh-cn=y
+          CONFIG_PACKAGE_usteer=y
+          CONFIG_PACKAGE_luci-app-usteer=y
+          CONFIG_PACKAGE_luci-i18n-usteer-zh-cn=y
+          CONFIG_PACKAGE_nlbwmon=y
+          CONFIG_PACKAGE_luci-app-nlbwmon=y
+          CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn=y
+          CONFIG_PACKAGE_ddns-scripts=y
+          CONFIG_PACKAGE_ddns-scripts-aliyun=y
+          CONFIG_PACKAGE_luci-app-ddns=y
+          CONFIG_PACKAGE_luci-i18n-ddns-zh-cn=y
+          CONFIG_PACKAGE_irqbalance=y
+          CONFIG_PACKAGE_tcpdump=y
+          CONFIG_PACKAGE_speedtest-go=y
+          CONFIG_PACKAGE_htop=y
+          CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
           EOF
           make defconfig
           grep -E '^CONFIG_TARGET_(qualcommax|DEVICE_qualcommax_ipq50xx_DEVICE_xiaomi_ax6000|ROOTFS_)' .config
           grep -qx 'CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_xiaomi_ax6000=y' .config
           grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config
-          grep -qx 'CONFIG_PACKAGE_luci=y' .config
-          for p in kmod-sched-core kmod-sched-cake kmod-ifb tc-tiny sqm-scripts luci-app-sqm; do
+          for p in luci kmod-sched-core kmod-sched-cake kmod-ifb tc-tiny sqm-scripts luci-app-sqm pbr luci-app-pbr usteer luci-app-usteer nlbwmon luci-app-nlbwmon ddns-scripts-aliyun luci-app-ddns irqbalance tcpdump speedtest-go; do
             grep -qx "CONFIG_PACKAGE_$p=y" .config || { echo "config missing: $p"; exit 1; }
           done
 
@@ -131,6 +149,10 @@ jobs:
           unsquashfs -ll "$rootfs" | grep -q 'usr/lib/sqm/'
           unsquashfs -ll "$rootfs" | grep -q 'sch_cake.ko'
           unsquashfs -ll "$rootfs" | grep -q 'ifb.ko'
+          unsquashfs -ll "$rootfs" | grep -q 'etc/init.d/pbr'
+          unsquashfs -ll "$rootfs" | grep -q 'usr/sbin/usteer'
+          unsquashfs -ll "$rootfs" | grep -q 'usr/sbin/nlbwmon'
+          unsquashfs -ll "$rootfs" | grep -q 'usr/lib/ddns/'
           for prop in bootargs-find-1 bootargs-replace-1 nand-ecc-strength nand-ecc-step-size; do
             grep -a -q "$prop" "$kernel" || { echo "missing DTB property: $prop"; exit 1; }
           done
